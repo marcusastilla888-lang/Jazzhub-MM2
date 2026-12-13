@@ -14,6 +14,9 @@ local tweenSpeed = 25
 local farmToken = 0
 local currentTween = nil
 
+-- 🔒 HARD LOCK: This MUST be true to load the main UI
+local isUnlocked = false 
+
 -- Track UIs
 local currentMainUI = nil
 local currentKeyUI = nil
@@ -22,13 +25,9 @@ local CONFIG = {
     KeyLink = "https://lootdest.org/s?jr9kjF4t",
     ValidKeys = { "Jazzhubkeynumber1" },
     AutoCopyKey = true,
-    ForceKeyScreen = true, -- ALWAYS ask for the key when script is executed
-    SaveKey = true,
-    KeyFile = "JazzhubKey.txt",
     GameName  = "Murder Mystery 2",
     GameID    = 142823291,
     GameLink  = "https://www.roblox.com/games/142823291/Murder-Mystery-2",
-    CheckGame = true,
 }
 
 pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false) end)
@@ -58,33 +57,8 @@ local function isValidKey(key)
     return false
 end
 
-local function hasFileAPI()
-    return typeof(isfile) == "function" and typeof(readfile) == "function" and typeof(writefile) == "function"
-end
-
-local function loadSavedKey()
-    if not (CONFIG.SaveKey and hasFileAPI()) then return nil end
-    local ok, data = pcall(function()
-        if isfile(CONFIG.KeyFile) then return readfile(CONFIG.KeyFile) end
-    end)
-    if ok then return data end
-    return nil
-end
-
-local function saveKey(key)
-    if not (CONFIG.SaveKey and hasFileAPI()) then return end
-    pcall(function() writefile(CONFIG.KeyFile, key) end)
-end
-
-local function clearSavedKey()
-    if not hasFileAPI() then return end
-    pcall(function()
-        if isfile(CONFIG.KeyFile) then delfile(CONFIG.KeyFile) end
-    end)
-end
-
 -- ============================================================
--- 3. ALL GAME LOGIC (Farming, Shooting, Teleporting)
+-- 3. GAME LOGIC (Farming, Shooting, Teleporting)
 -- ============================================================
 local function hasTool(container, namePart)
     if not container then return false end
@@ -423,9 +397,18 @@ function CustomUI:CreateButton(parent, text, callback)
 end
 
 -- ============================================================
--- 5. THE MAIN SCRIPT (Created ONLY when key is correct)
+-- 5. UI BUILDERS
 -- ============================================================
-local function loadMainUI()
+local loadKeyUI
+local loadMainUI
+
+-- 🛑 THIS IS THE MAIN SCRIPT. IT WILL NOT BUILD UNTIL UNLOCKED.
+loadMainUI = function()
+    if not isUnlocked then
+        CustomUI:Notify("Locked", "You must enter the key first!", 3)
+        return
+    end
+
     if currentKeyUI then currentKeyUI:Destroy() currentKeyUI = nil end
     if currentMainUI then currentMainUI:Destroy() end
 
@@ -484,6 +467,8 @@ local function loadMainUI()
     ContentPadding.PaddingLeft = UDim.new(0, 10)
 
     local Tabs, ActiveTab = {}, nil
+    local tabCount = 0
+    
     local function SwitchTab(tabName, tabButton)
         for name, frame in pairs(Tabs) do
             frame.Visible = (name == tabName)
@@ -498,6 +483,7 @@ local function loadMainUI()
     end
 
     local function CreateTab(name)
+        tabCount = tabCount + 1
         local Frame = Instance.new("ScrollingFrame", Content)
         Frame.Size = UDim2.new(1, -10, 1, 0)
         Frame.BackgroundTransparency = 1
@@ -506,6 +492,8 @@ local function loadMainUI()
         Frame.ScrollBarImageColor3 = Color3.fromRGB(90, 60, 200)
         Frame.CanvasSize = UDim2.new(0, 0, 0, 0)
         Frame.Visible = false
+        Frame.LayoutOrder = tabCount
+        
         local Layout = Instance.new("UIListLayout", Frame)
         Layout.SortOrder = Enum.SortOrder.LayoutOrder
         Layout.Padding = UDim.new(0, 10)
@@ -522,6 +510,7 @@ local function loadMainUI()
         Btn.Font = Enum.Font.GothamMedium
         Btn.TextSize = 13
         Btn.BorderSizePixel = 0
+        Btn.LayoutOrder = tabCount
         Btn.MouseButton1Click:Connect(function() SwitchTab(name, Btn) end)
 
         if not ActiveTab then
@@ -533,9 +522,10 @@ local function loadMainUI()
         return Frame
     end
 
-    -- CREATE ALL MAIN TABS
-    local FarmTab, CombatTab = CreateTab("Auto Farm"), CreateTab("Combat")
-    local GameTab, CreditsTab = CreateTab("Game"), CreateTab("Credits")
+    local FarmTab = CreateTab("Auto Farm")
+    local CombatTab = CreateTab("Combat")
+    local GameTab = CreateTab("Game")
+    local CreditsTab = CreateTab("Credits")
 
     -- Farm Tab Features
     CustomUI:CreateToggle(FarmTab, "Coin Auto Farm", false, function(val) if val then startFarming() else stopFarming() end end)
@@ -560,17 +550,15 @@ local function loadMainUI()
     CreditsLabel.TextSize = 14
     Instance.new("UICorner", CreditsLabel).CornerRadius = UDim.new(0, 6)
     
-    CustomUI:CreateButton(CreditsTab, "Clear Saved Key & Lock", function() 
-        clearSavedKey() 
-        CustomUI:Notify("Locked", "Key cleared. Please enter a new key.", 4) 
-        loadKeyUI() -- Re-opens the Key System
+    CustomUI:CreateButton(CreditsTab, "Lock Script (Clear Key)", function() 
+        isUnlocked = false
+        CustomUI:Notify("Locked", "Main script disabled. Enter key again.", 4) 
+        loadKeyUI() 
     end)
 end
 
--- ============================================================
--- 6. THE KEY SYSTEM (This loads FIRST)
--- ============================================================
-local function loadKeyUI()
+-- 🔐 THIS IS THE KEY SYSTEM. IT ALWAYS LOADS FIRST.
+loadKeyUI = function()
     if currentMainUI then currentMainUI:Destroy() currentMainUI = nil end
     if currentKeyUI then currentKeyUI:Destroy() end
     
@@ -619,8 +607,7 @@ local function loadKeyUI()
     CustomUI:CreateButton(KeyFrame, "Step 3: Unlock Main Script", function()
         local enteredKey = KeyInput.Text
         if isValidKey(enteredKey) then
-            -- KEY CORRECT -> Destroy Key UI and Load Main UI!
-            saveKey(enteredKey)
+            isUnlocked = true
             if CONFIG.AutoCopyKey then copyToClipboard(enteredKey, "Key") end
             
             KeyFrame:Destroy()
@@ -630,20 +617,13 @@ local function loadKeyUI()
             loadMainUI()
             CustomUI:Notify("Access Granted", "Welcome to MM2 Auto Farm!", 4)
         else
-            -- KEY WRONG -> Deny access
             CustomUI:Notify("Invalid Key", "The key you entered is incorrect.", 4)
         end
     end)
 end
 
 -- ============================================================
--- 7. STARTUP EXECUTION
+-- 6. STARTUP EXECUTION
 -- ============================================================
-local savedKey = loadSavedKey()
-
--- Because ForceKeyScreen is true, it will ALWAYS show the Key UI on execution
-if CONFIG.ForceKeyScreen == false and savedKey and isValidKey(savedKey) then
-    loadMainUI()
-else
-    loadKeyUI()
-end
+-- We ALWAYS call loadKeyUI() first. No exceptions.
+loadKeyUI()
