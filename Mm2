@@ -15,24 +15,34 @@ local currentTween = nil
 -- CONFIG
 -- ============================================================
 local CONFIG = {
-    Key       = "JAZZHUB-2024",
-    KeyFile   = "JazzhubKey.txt",
-    SaveKey   = true,
-    ShowKey   = true,
+    -- Key System
+    KeyLink = "https://lootdest.org/s?jr9kjF4t",
+    ValidKeys = { "Jazzhubkeynumber1" },
+    AutoCopyKey = true,
+    KeyFile = "JazzhubKey.txt",
+    SaveKey = true,
 
-    -- Game link
+    -- Game Info
     GameName  = "Murder Mystery 2",
     GameID    = 142823291,
     GameLink  = "https://www.roblox.com/games/142823291/Murder-Mystery-2",
-    CheckGame = true,   -- warn if not in the right game
+    CheckGame = true,
 }
 
 -- ============================================================
 -- HELPERS
 -- ============================================================
-local function copyToClipboard(text)
+local function copyToClipboard(text, label)
     if typeof(setclipboard) == "function" then
         pcall(function() setclipboard(text) end)
+        if Rayfield then
+            Rayfield:Notify({
+                Title = (label or "Text") .. " Copied",
+                Content = text,
+                Duration = 4,
+                Image = 4483362458,
+            })
+        end
         return true
     end
     return false
@@ -49,6 +59,16 @@ end
 
 local function inCorrectGame()
     return tostring(game.PlaceId) == tostring(CONFIG.GameID)
+end
+
+-- Added space/case protection so copy-pasting with a space still works
+local function isValidKey(key)
+    if not key then return false end
+    key = tostring(key):gsub("%s+", ""):lower() -- Remove spaces and make lowercase
+    for _, k in ipairs(CONFIG.ValidKeys) do
+        if key == k:lower() then return true end
+    end
+    return false
 end
 
 -- ============================================================
@@ -94,7 +114,7 @@ local function clearSavedKey()
 end
 
 -- ============================================================
--- MAIN UI
+-- MAIN SCRIPT UI (Only loads if the key is correct)
 -- ============================================================
 local function loadMainUI()
 
@@ -104,7 +124,7 @@ local function loadMainUI()
             notify(
                 "Wrong Game!",
                 "This script is for " .. CONFIG.GameName ..
-                ". Join using the Credits tab → Copy Game Link.",
+                ". Join using the Game tab → Copy Game Link.",
                 6
             )
         end)
@@ -373,11 +393,7 @@ local function loadMainUI()
     GameTab:CreateButton({
         Name = "Copy Game Link",
         Callback = function()
-            if copyToClipboard(CONFIG.GameLink) then
-                notify("Link Copied", "Paste it in your browser to join " .. CONFIG.GameName, 4)
-            else
-                notify("Copy Failed", "Your executor doesn't support setclipboard.", 4)
-            end
+            copyToClipboard(CONFIG.GameLink, "Game Link")
         end,
     })
     GameTab:CreateButton({
@@ -398,11 +414,7 @@ local function loadMainUI()
     CreditsTab:CreateButton({
         Name = "Copy Game Link",
         Callback = function()
-            if copyToClipboard(CONFIG.GameLink) then
-                notify("Link Copied", CONFIG.GameLink, 4)
-            else
-                notify("Copy Failed", "setclipboard unavailable.", 4)
-            end
+            copyToClipboard(CONFIG.GameLink, "Game Link")
         end,
     })
     CreditsTab:CreateButton({
@@ -415,12 +427,15 @@ local function loadMainUI()
 end
 
 -- ============================================================
--- KEY GATE
+-- 🔐 KEY GATE - PUT THE RIGHT KEY HERE TO GET ACCESS
 -- ============================================================
 local saved = loadSavedKey()
-if saved == CONFIG.Key then
+
+if saved and isValidKey(saved) then
+    -- If a valid key is already saved on the device, load the main script immediately
     loadMainUI()
 else
+    -- Otherwise, show the Key Input UI
     local KeyWindow = Rayfield:CreateWindow({
         Name = "Key System | Made by Jazzhub",
         LoadingTitle = "MM2 Script",
@@ -429,47 +444,50 @@ else
     })
 
     local KeyTab = KeyWindow:CreateTab("Enter Key", 4483362458)
-    KeyTab:CreateSection("Key Required")
-
-    if CONFIG.ShowKey then
-        KeyTab:CreateParagraph({ Title = "Your Key", Content = CONFIG.Key })
-    end
-
-    KeyTab:CreateParagraph({
-        Title = "Game",
-        Content = CONFIG.GameName .. "\n" .. CONFIG.GameLink,
-    })
-
+    
+    -- Step 1: Get Key
+    KeyTab:CreateSection("Step 1: Get Key Link")
     KeyTab:CreateButton({
-        Name = "Copy Game Link",
+        Name = "Copy Key Link (lootdest.org)",
         Callback = function()
-            if copyToClipboard(CONFIG.GameLink) then
-                notify("Link Copied", CONFIG.GameLink, 4)
-            else
-                notify("Copy Failed", "setclipboard unavailable.", 4)
-            end
+            copyToClipboard(CONFIG.KeyLink, "Key Link")
         end,
     })
 
+    -- Step 2: Enter Key Here
+    KeyTab:CreateSection("Step 2: Enter Key")
+    
     local enteredKey = ""
 
+    -- 👇 THIS IS WHERE THE USER PUTS THE RIGHT KEY 👇
     KeyTab:CreateInput({
-        Name = "Key",
-        PlaceholderText = "Paste your key here...",
+        Name = "Put your key here:",
+        PlaceholderText = "Paste your key...",
         RemoveTextAfterFocusLost = false,
-        Callback = function(Text) enteredKey = Text end,
+        Callback = function(Text) 
+            enteredKey = Text 
+        end,
     })
 
+    -- Unlock Button
     KeyTab:CreateButton({
-        Name = "Unlock",
+        Name = "🔓 Unlock Main Script",
         Callback = function()
-            if enteredKey == CONFIG.Key then
+            if isValidKey(enteredKey) then
+                -- If key is correct:
                 saveKey(enteredKey)
+                
+                if CONFIG.AutoCopyKey then
+                    copyToClipboard(enteredKey, "Key")
+                end
+                
+                -- Destroy the Key UI and open the Main UI
                 KeyWindow:Destroy()
                 loadMainUI()
-                notify("Access Granted", "Welcome to MM2 Auto Farm by Jazzhub.", 4)
+                notify("Access Granted", "Key accepted! Loading main script...", 4)
             else
-                notify("Invalid Key", "That key is incorrect. Try again.", 3)
+                -- If key is wrong:
+                notify("Invalid Key", "The key you entered is wrong. Make sure you copied it correctly.", 4)
             end
         end,
     })
