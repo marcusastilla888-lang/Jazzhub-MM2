@@ -1,25 +1,40 @@
 -- ============================================================
--- 1. SERVICES & VARIABLES
+-- 1. CLEAN SLATE & SERVICES
 -- ============================================================
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
-local StarterGui = game:GetService("StarterGui")
+local TeleportService = game:GetService("TeleportService")
 
 local player = Players.LocalPlayer
+local guiParent = (typeof(gethui) == "function" and gethui()) or player:WaitForChild("PlayerGui")
+
+-- Destroy old UIs from previous runs
+for _, container in ipairs({ player:FindFirstChild("PlayerGui"), guiParent }) do
+    if container then
+        for _, child in ipairs(container:GetChildren()) do
+            if child.Name == "JazzhubCustomUI" then
+                child:Destroy()
+            end
+        end
+    end
+end
+
 local farming = false
 local tweenSpeed = 25
 local farmToken = 0
 local currentTween = nil
+local isUnlocked = false
 
--- 🔒 HARD LOCK: This MUST be true to load the main UI
-local isUnlocked = false 
-
--- Track UIs
 local currentMainUI = nil
 local currentKeyUI = nil
+
+local autoShootEnabled = false
+local shootConnection = nil
+local autoGetGunEnabled = false
+local getGunConnection = nil
 
 local CONFIG = {
     KeyLink = "https://lootdest.org/s?jr9kjF4t",
@@ -30,40 +45,47 @@ local CONFIG = {
     GameLink  = "https://www.roblox.com/games/142823291/Murder-Mystery-2",
 }
 
-pcall(function() StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, false) end)
-
 player.Idled:Connect(function()
-    VirtualUser:CaptureController()
-    VirtualUser:ClickButton2(Vector2.new())
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
 end)
 
 -- ============================================================
 -- 2. HELPERS & KEY LOGIC
 -- ============================================================
-local function copyToClipboard(text, label)
-    if typeof(setclipboard) == "function" and text then
-        pcall(function() setclipboard(tostring(text)) end)
-        return true
+local function copyToClipboard(text)
+    if typeof(setclipboard) == "function" and text ~= nil then
+        local ok = pcall(function()
+            setclipboard(tostring(text))
+        end)
+        return ok
     end
     return false
 end
 
 local function isValidKey(key)
-    if not key or type(key) ~= "string" then return false end
+    if type(key) ~= "string" then return false end
     local cleanKey = key:gsub("%s+", ""):lower()
+    if cleanKey == "" then return false end
     for _, k in ipairs(CONFIG.ValidKeys) do
-        if cleanKey == k:lower() then return true end
+        if cleanKey == tostring(k):gsub("%s+", ""):lower() then
+            return true
+        end
     end
     return false
 end
 
 -- ============================================================
--- 3. GAME LOGIC (Farming, Shooting, Teleporting)
+-- 3. GAME LOGIC
 -- ============================================================
 local function hasTool(container, namePart)
     if not container then return false end
     for _, v in ipairs(container:GetChildren()) do
-        if v:IsA("Tool") and v.Name:lower():find(namePart) then return true end
+        if v:IsA("Tool") and v.Name:lower():find(namePart, 1, true) then
+            return true
+        end
     end
     return false
 end
@@ -71,14 +93,20 @@ end
 local function getRole(p)
     local char = p.Character
     local bp = p:FindFirstChildOfClass("Backpack")
-    if hasTool(char, "knife") or hasTool(bp, "knife") then return "Murderer" end
-    if hasTool(char, "gun") or hasTool(bp, "gun") or hasTool(char, "sheriff") or hasTool(bp, "sheriff") then return "Sheriff" end
+    if hasTool(char, "knife") or hasTool(bp, "knife") then
+        return "Murderer"
+    end
+    if hasTool(char, "gun") or hasTool(bp, "gun") or hasTool(char, "sheriff") or hasTool(bp, "sheriff") then
+        return "Sheriff"
+    end
     return "Innocent"
 end
 
 local function getMurderer()
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and getRole(p) == "Murderer" then return p end
+        if p ~= player and getRole(p) == "Murderer" then
+            return p
+        end
     end
     return nil
 end
@@ -92,65 +120,74 @@ end
 local function equipGun()
     local gun = getGun()
     local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-    if gun and hum then
-        hum:EquipTool(gun)
+    if gun and hum and hum.Health > 0 then
+        if gun.Parent ~= player.Character then
+            pcall(function()
+                hum:EquipTool(gun)
+            end)
+        end
         return true
     end
     return false
 end
 
-local autoShootEnabled = false
-local shootConnection = nil
+local function stopAutoShoot()
+    autoShootEnabled = false
+    if shootConnection then
+        shootConnection:Disconnect()
+        shootConnection = nil
+    end
+end
 
 local function startAutoShoot()
     if shootConnection then return end
     shootConnection = RunService.Heartbeat:Connect(function()
         if not autoShootEnabled then return end
         local murderer = getMurderer()
-        if not murderer or not murderer.Character then return end
-        local mRoot = murderer.Character:FindFirstChild("HumanoidRootPart")
+        local mRoot = murderer and murderer.Character and murderer.Character:FindFirstChild("HumanoidRootPart")
         if not mRoot then return end
         if equipGun() then
             local gun = getGun()
-            if gun and gun:FindFirstChild("Shoot") then
-                pcall(function() gun.Shoot:FireServer(mRoot.Position) end)
+            local shootRemote = gun and gun:FindFirstChild("Shoot")
+            if shootRemote and shootRemote:IsA("RemoteEvent") then
+                pcall(function()
+                    shootRemote:FireServer(mRoot.Position)
+                end)
             end
         end
     end)
 end
 
-local function stopAutoShoot()
-    autoShootEnabled = false
-    if shootConnection then shootConnection:Disconnect() shootConnection = nil end
+local function stopAutoGetGun()
+    autoGetGunEnabled = false
+    if getGunConnection then
+        getGunConnection:Disconnect()
+        getGunConnection = nil
+    end
 end
-
-local autoGetGunEnabled = false
-local getGunConnection = nil
 
 local function startAutoGetGun()
     if getGunConnection then return end
     getGunConnection = RunService.Heartbeat:Connect(function()
         if not autoGetGunEnabled then return end
-        if getGun() then equipGun() end
+        if getGun() then
+            equipGun()
+        end
     end)
 end
 
-local function stopAutoGetGun()
-    autoGetGunEnabled = false
-    if getGunConnection then getGunConnection:Disconnect() getGunConnection = nil end
-end
-
 local function teleportAllPlayers()
-    local myChar = player.Character
-    local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+    local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     if not myRoot then return end
-    local targetPos = myRoot.Position
+    local targetCFrame = myRoot.CFrame * CFrame.new(0, 0, -4)
     for _, p in ipairs(Players:GetPlayers()) do
-        if p == player then continue end
-        local char = p.Character
-        local root = char and char:FindFirstChild("HumanoidRootPart")
-        if root then
-            pcall(function() root.CFrame = CFrame.new(targetPos + Vector3.new(0, 1, 0)) end)
+        if p ~= player then
+            local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                pcall(function()
+                    root.CFrame = targetCFrame
+                end)
+            end
         end
     end
 end
@@ -160,7 +197,10 @@ local function getNearestCoin(hrp)
     for _, obj in ipairs(workspace:GetDescendants()) do
         if obj:IsA("BasePart") and (obj.Name == "Coin_Server" or obj.Name == "Coin") then
             local dist = (obj.Position - hrp.Position).Magnitude
-            if dist < shortest then shortest = dist closest = obj end
+            if dist < shortest then
+                shortest = dist
+                closest = obj
+            end
         end
     end
     return closest
@@ -169,7 +209,10 @@ end
 local function stopFarming()
     farming = false
     farmToken += 1
-    if currentTween then pcall(function() currentTween:Cancel() end) currentTween = nil end
+    if currentTween then
+        pcall(function() currentTween:Cancel() end)
+        currentTween = nil
+    end
 end
 
 local function startFarming()
@@ -181,31 +224,51 @@ local function startFarming()
     task.spawn(function()
         while farming and farmToken == myToken do
             local char = player.Character
-            local hrp  = char and char:FindFirstChild("HumanoidRootPart")
-            local hum  = char and char:FindFirstChildOfClass("Humanoid")
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
 
             if hrp and hum and hum.Health > 0 then
                 pcall(function()
                     local coin = getNearestCoin(hrp)
-                    if not coin or not coin.Parent then return end
-                    local dist = (coin.Position - hrp.Position).Magnitude
-                    if dist <= 3 then return end
+                    if coin and coin.Parent then
+                        local dist = (coin.Position - hrp.Position).Magnitude
+                        if dist > 3 then
+                            local duration = math.clamp(dist / math.max(tweenSpeed, 1), 0.1, 2)
+                            local tween = TweenService:Create(
+                                hrp,
+                                TweenInfo.new(duration, Enum.EasingStyle.Linear),
+                                { CFrame = coin.CFrame + Vector3.new(0, 1.5, 0) }
+                            )
+                            currentTween = tween
+                            tween:Play()
 
-                    local duration = math.clamp(dist / math.max(tweenSpeed, 1), 0.1, 2)
-                    local tween = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = coin.CFrame + Vector3.new(0, 1.5, 0) })
-                    currentTween = tween
-                    tween:Play()
+                            while tween.PlaybackState == Enum.PlaybackState.Playing
+                                and farming
+                                and farmToken == myToken
+                                and hrp.Parent
+                                and player.Character == char do
+                                task.wait()
+                            end
 
-                    while tween.PlaybackState == Enum.PlaybackState.Playing and farming and farmToken == myToken and hrp.Parent and player.Character == char do
-                        task.wait()
+                            if tween.PlaybackState == Enum.PlaybackState.Playing then
+                                pcall(function() tween:Cancel() end)
+                            end
+                            if currentTween == tween then
+                                currentTween = nil
+                            end
+                        end
                     end
-                    if tween.PlaybackState == Enum.PlaybackState.Playing then pcall(function() tween:Cancel() end) end
-                    if currentTween == tween then currentTween = nil end
                 end)
             end
             task.wait(0.1)
         end
     end)
+end
+
+local function disableAllFeatures()
+    stopFarming()
+    stopAutoShoot()
+    stopAutoGetGun()
 end
 
 -- ============================================================
@@ -215,17 +278,20 @@ local CustomUI = {}
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "JazzhubCustomUI"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = (gethui and gethui()) or player:WaitForChild("PlayerGui")
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = guiParent
 
--- Notification System
 local NotifFrame = Instance.new("Frame")
-NotifFrame.Size = UDim2.new(0, 300, 0, 400)
+NotifFrame.Name = "Notifications"
+NotifFrame.Size = UDim2.new(0, 300, 0, 360)
 NotifFrame.Position = UDim2.new(1, -320, 0, 20)
 NotifFrame.BackgroundTransparency = 1
 NotifFrame.Parent = ScreenGui
-local NotifLayout = Instance.new("UIListLayout", NotifFrame)
+
+local NotifLayout = Instance.new("UIListLayout")
 NotifLayout.SortOrder = Enum.SortOrder.LayoutOrder
 NotifLayout.Padding = UDim.new(0, 10)
+NotifLayout.Parent = NotifFrame
 
 function CustomUI:Notify(title, text, duration)
     local Notif = Instance.new("Frame")
@@ -235,165 +301,217 @@ function CustomUI:Notify(title, text, duration)
     Notif.BorderSizePixel = 0
     Notif.Parent = NotifFrame
     Instance.new("UICorner", Notif).CornerRadius = UDim.new(0, 6)
-    local Stroke = Instance.new("UIStroke", Notif)
-    Stroke.Color = Color3.fromRGB(90, 60, 200)
-    Stroke.Transparency = 1
 
-    local TitleLabel = Instance.new("TextLabel", Notif)
-    TitleLabel.Size = UDim2.new(1, -20, 0, 25)
-    TitleLabel.Position = UDim2.new(0, 10, 0, 5)
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Color3.fromRGB(115, 75, 235)
+    Stroke.Transparency = 1
+    Stroke.Parent = Notif
+
+    local TitleLabel = Instance.new("TextLabel")
+    TitleLabel.Size = UDim2.new(1, -20, 0, 24)
+    TitleLabel.Position = UDim2.new(0, 10, 0, 6)
     TitleLabel.BackgroundTransparency = 1
-    TitleLabel.Text = title
+    TitleLabel.Text = tostring(title)
     TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
     TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
     TitleLabel.Font = Enum.Font.GothamBold
     TitleLabel.TextSize = 14
     TitleLabel.TextTransparency = 1
+    TitleLabel.Parent = Notif
 
-    local TextLabel = Instance.new("TextLabel", Notif)
-    TextLabel.Size = UDim2.new(1, -20, 0, 25)
-    TextLabel.Position = UDim2.new(0, 10, 0, 25)
+    local TextLabel = Instance.new("TextLabel")
+    TextLabel.Size = UDim2.new(1, -20, 0, 22)
+    TextLabel.Position = UDim2.new(0, 10, 0, 30)
     TextLabel.BackgroundTransparency = 1
-    TextLabel.Text = text
-    TextLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+    TextLabel.Text = tostring(text)
+    TextLabel.TextColor3 = Color3.fromRGB(190, 190, 205)
     TextLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TextLabel.TextTruncate = Enum.TextTruncate.AtEnd
     TextLabel.Font = Enum.Font.Gotham
     TextLabel.TextSize = 12
     TextLabel.TextTransparency = 1
+    TextLabel.Parent = Notif
 
-    TweenService:Create(Notif, TweenInfo.new(0.3), {BackgroundTransparency = 0}):Play()
-    TweenService:Create(Stroke, TweenInfo.new(0.3), {Transparency = 0}):Play()
-    TweenService:Create(TitleLabel, TweenInfo.new(0.3), {TextTransparency = 0}):Play()
-    TweenService:Create(TextLabel, TweenInfo.new(0.3), {TextTransparency = 0}):Play()
+    local showInfo = TweenInfo.new(0.25)
+    TweenService:Create(Notif, showInfo, { BackgroundTransparency = 0 }):Play()
+    TweenService:Create(Stroke, showInfo, { Transparency = 0 }):Play()
+    TweenService:Create(TitleLabel, showInfo, { TextTransparency = 0 }):Play()
+    TweenService:Create(TextLabel, showInfo, { TextTransparency = 0 }):Play()
 
     task.delay(duration or 4, function()
-        local fade = TweenInfo.new(0.3)
-        TweenService:Create(Notif, fade, {BackgroundTransparency = 1}):Play()
-        TweenService:Create(Stroke, fade, {Transparency = 1}):Play()
-        TweenService:Create(TitleLabel, fade, {TextTransparency = 1}):Play()
-        TweenService:Create(TextLabel, fade, {TextTransparency = 1}):Play()
-        task.wait(0.3)
-        Notif:Destroy()
+        if not Notif or not Notif.Parent then return end
+        local hideInfo = TweenInfo.new(0.25)
+        TweenService:Create(Notif, hideInfo, { BackgroundTransparency = 1 }):Play()
+        TweenService:Create(Stroke, hideInfo, { Transparency = 1 }):Play()
+        TweenService:Create(TitleLabel, hideInfo, { TextTransparency = 1 }):Play()
+        TweenService:Create(TextLabel, hideInfo, { TextTransparency = 1 }):Play()
+        task.wait(0.26)
+        if Notif and Notif.Parent then
+            Notif:Destroy()
+        end
     end)
 end
 
 function CustomUI:CreateToggle(parent, text, default, callback)
-    local ToggleFrame = Instance.new("Frame", parent)
-    ToggleFrame.Size = UDim2.new(1, -20, 0, 40)
-    ToggleFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    local ToggleFrame = Instance.new("Frame")
+    ToggleFrame.Size = UDim2.new(1, 0, 0, 40)
+    ToggleFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
     ToggleFrame.BorderSizePixel = 0
+    ToggleFrame.Parent = parent
     Instance.new("UICorner", ToggleFrame).CornerRadius = UDim.new(0, 6)
 
-    local Label = Instance.new("TextLabel", ToggleFrame)
-    Label.Size = UDim2.new(1, -60, 1, 0)
-    Label.Position = UDim2.new(0, 15, 0, 0)
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -65, 1, 0)
+    Label.Position = UDim2.new(0, 14, 0, 0)
     Label.BackgroundTransparency = 1
     Label.Text = text
     Label.TextColor3 = Color3.fromRGB(255, 255, 255)
     Label.TextXAlignment = Enum.TextXAlignment.Left
     Label.Font = Enum.Font.GothamMedium
     Label.TextSize = 13
+    Label.Parent = ToggleFrame
 
-    local SwitchBg = Instance.new("Frame", ToggleFrame)
+    local SwitchBg = Instance.new("Frame")
     SwitchBg.Size = UDim2.new(0, 40, 0, 20)
-    SwitchBg.Position = UDim2.new(1, -55, 0.5, -10)
-    SwitchBg.BackgroundColor3 = default and Color3.fromRGB(90, 60, 200) or Color3.fromRGB(50, 50, 55)
+    SwitchBg.Position = UDim2.new(1, -52, 0.5, -10)
+    SwitchBg.BackgroundColor3 = default and Color3.fromRGB(115, 75, 235) or Color3.fromRGB(52, 52, 60)
+    SwitchBg.BorderSizePixel = 0
+    SwitchBg.Parent = ToggleFrame
     Instance.new("UICorner", SwitchBg).CornerRadius = UDim.new(1, 0)
 
-    local SwitchBtn = Instance.new("Frame", SwitchBg)
+    local SwitchBtn = Instance.new("Frame")
     SwitchBtn.Size = UDim2.new(0, 16, 0, 16)
     SwitchBtn.Position = default and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
     SwitchBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    SwitchBtn.BorderSizePixel = 0
+    SwitchBtn.Parent = SwitchBg
     Instance.new("UICorner", SwitchBtn).CornerRadius = UDim.new(1, 0)
 
     local isToggled = default
-    local ClickArea = Instance.new("TextButton", ToggleFrame)
+    local ClickArea = Instance.new("TextButton")
     ClickArea.Size = UDim2.new(1, 0, 1, 0)
     ClickArea.BackgroundTransparency = 1
     ClickArea.Text = ""
+    ClickArea.Parent = ToggleFrame
 
     ClickArea.MouseButton1Click:Connect(function()
         isToggled = not isToggled
+        local animInfo = TweenInfo.new(0.18)
         if isToggled then
-            TweenService:Create(SwitchBg, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(90, 60, 200)}):Play()
-            TweenService:Create(SwitchBtn, TweenInfo.new(0.2), {Position = UDim2.new(1, -18, 0.5, -8)}):Play()
+            TweenService:Create(SwitchBg, animInfo, { BackgroundColor3 = Color3.fromRGB(115, 75, 235) }):Play()
+            TweenService:Create(SwitchBtn, animInfo, { Position = UDim2.new(1, -18, 0.5, -8) }):Play()
         else
-            TweenService:Create(SwitchBg, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(50, 50, 55)}):Play()
-            TweenService:Create(SwitchBtn, TweenInfo.new(0.2), {Position = UDim2.new(0, 2, 0.5, -8)}):Play()
+            TweenService:Create(SwitchBg, animInfo, { BackgroundColor3 = Color3.fromRGB(52, 52, 60) }):Play()
+            TweenService:Create(SwitchBtn, animInfo, { Position = UDim2.new(0, 2, 0.5, -8) }):Play()
         end
-        callback(isToggled)
+        if callback then
+            callback(isToggled)
+        end
     end)
 end
 
 function CustomUI:CreateSlider(parent, text, min, max, default, callback)
-    local SliderFrame = Instance.new("Frame", parent)
-    SliderFrame.Size = UDim2.new(1, -20, 0, 60)
-    SliderFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    local SliderFrame = Instance.new("Frame")
+    SliderFrame.Size = UDim2.new(1, 0, 0, 60)
+    SliderFrame.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
     SliderFrame.BorderSizePixel = 0
+    SliderFrame.Parent = parent
     Instance.new("UICorner", SliderFrame).CornerRadius = UDim.new(0, 6)
 
-    local Label = Instance.new("TextLabel", SliderFrame)
-    Label.Size = UDim2.new(1, -30, 0, 25)
-    Label.Position = UDim2.new(0, 15, 0, 5)
+    local Label = Instance.new("TextLabel")
+    Label.Size = UDim2.new(1, -30, 0, 24)
+    Label.Position = UDim2.new(0, 14, 0, 6)
     Label.BackgroundTransparency = 1
     Label.Text = text .. ": " .. tostring(default)
     Label.TextColor3 = Color3.fromRGB(255, 255, 255)
     Label.TextXAlignment = Enum.TextXAlignment.Left
     Label.Font = Enum.Font.GothamMedium
     Label.TextSize = 13
+    Label.Parent = SliderFrame
 
-    local TrackBg = Instance.new("Frame", SliderFrame)
-    TrackBg.Size = UDim2.new(1, -30, 0, 6)
-    TrackBg.Position = UDim2.new(0, 15, 0, 40)
-    TrackBg.BackgroundColor3 = Color3.fromRGB(50, 50, 55)
+    local TrackBg = Instance.new("TextButton")
+    TrackBg.Size = UDim2.new(1, -28, 0, 8)
+    TrackBg.Position = UDim2.new(0, 14, 0, 38)
+    TrackBg.BackgroundColor3 = Color3.fromRGB(52, 52, 60)
+    TrackBg.BorderSizePixel = 0
+    TrackBg.Text = ""
+    TrackBg.AutoButtonColor = false
+    TrackBg.Parent = SliderFrame
     Instance.new("UICorner", TrackBg).CornerRadius = UDim.new(1, 0)
 
-    local Fill = Instance.new("Frame", TrackBg)
-    Fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
-    Fill.BackgroundColor3 = Color3.fromRGB(90, 60, 200)
+    local initPct = math.clamp((default - min) / math.max(max - min, 1), 0, 1)
+
+    local Fill = Instance.new("Frame")
+    Fill.Size = UDim2.new(initPct, 0, 1, 0)
+    Fill.BackgroundColor3 = Color3.fromRGB(115, 75, 235)
+    Fill.BorderSizePixel = 0
+    Fill.Parent = TrackBg
     Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
 
-    local Handle = Instance.new("Frame", TrackBg)
-    Handle.Size = UDim2.new(0, 14, 0, 14)
-    Handle.Position = UDim2.new((default - min) / (max - min), -7, 0.5, -7)
+    local Handle = Instance.new("Frame")
+    Handle.Size = UDim2.new(0, 16, 0, 16)
+    Handle.Position = UDim2.new(initPct, -8, 0.5, -8)
     Handle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Handle.BorderSizePixel = 0
+    Handle.Parent = TrackBg
     Instance.new("UICorner", Handle).CornerRadius = UDim.new(1, 0)
 
     local dragging = false
-    Handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = true end
+    local lastValue = default
+
+    local function updateFromX(inputX)
+        local trackPos = TrackBg.AbsolutePosition.X
+        local trackSize = math.max(TrackBg.AbsoluteSize.X, 1)
+        local pct = math.clamp((inputX - trackPos) / trackSize, 0, 1)
+        Fill.Size = UDim2.new(pct, 0, 1, 0)
+        Handle.Position = UDim2.new(pct, -8, 0.5, -8)
+        local value = math.floor(min + ((max - min) * pct) + 0.5)
+        Label.Text = text .. ": " .. tostring(value)
+        if value ~= lastValue then
+            lastValue = value
+            if callback then
+                callback(value)
+            end
+        end
+    end
+
+    TrackBg.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            updateFromX(input.Position.X)
+        end
     end)
+
     UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
     end)
+
     UserInputService.InputChanged:Connect(function(input)
         if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local mousePos = UserInputService:GetMouseLocation()
-            local trackPos = TrackBg.AbsolutePosition
-            local trackSize = TrackBg.AbsoluteSize
-            local relativeX = math.clamp(mousePos.X - trackPos.X, 0, trackSize.X)
-            local percentage = relativeX / trackSize.X
-            
-            Fill.Size = UDim2.new(percentage, 0, 1, 0)
-            Handle.Position = UDim2.new(percentage, -7, 0.5, -7)
-            local value = math.floor(min + ((max - min) * percentage))
-            Label.Text = text .. ": " .. tostring(value)
-            callback(value)
+            updateFromX(input.Position.X)
         end
     end)
 end
 
 function CustomUI:CreateButton(parent, text, callback)
-    local Btn = Instance.new("TextButton", parent)
-    Btn.Size = UDim2.new(1, -20, 0, 40)
-    Btn.BackgroundColor3 = Color3.fromRGB(90, 60, 200)
+    local Btn = Instance.new("TextButton")
+    Btn.Size = UDim2.new(1, 0, 0, 38)
+    Btn.BackgroundColor3 = Color3.fromRGB(115, 75, 235)
     Btn.Text = text
     Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
     Btn.Font = Enum.Font.GothamBold
     Btn.TextSize = 13
     Btn.BorderSizePixel = 0
+    Btn.Parent = parent
     Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
-    Btn.MouseButton1Click:Connect(callback)
+    Btn.MouseButton1Click:Connect(function()
+        if callback then
+            callback()
+        end
+    end)
+    return Btn
 end
 
 -- ============================================================
@@ -402,123 +520,156 @@ end
 local loadKeyUI
 local loadMainUI
 
--- 🛑 THIS IS THE MAIN SCRIPT. IT WILL NOT BUILD UNTIL UNLOCKED.
 loadMainUI = function()
     if not isUnlocked then
         CustomUI:Notify("Locked", "You must enter the key first!", 3)
         return
     end
 
-    if currentKeyUI then currentKeyUI:Destroy() currentKeyUI = nil end
-    if currentMainUI then currentMainUI:Destroy() end
+    if currentKeyUI then
+        currentKeyUI:Destroy()
+        currentKeyUI = nil
+    end
+    if currentMainUI then
+        currentMainUI:Destroy()
+        currentMainUI = nil
+    end
 
-    local MainFrame = Instance.new("Frame", ScreenGui)
-    currentMainUI = MainFrame
-    MainFrame.Size = UDim2.new(0, 450, 0, 300)
-    MainFrame.Position = UDim2.new(0.5, -225, 0.5, -150)
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Name = "MainFrame"
+    MainFrame.Size = UDim2.new(0, 480, 0, 310)
+    MainFrame.Position = UDim2.new(0.5, -240, 0.5, -155)
     MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
     MainFrame.BorderSizePixel = 0
     MainFrame.Active = true
     MainFrame.Draggable = true
+    MainFrame.Parent = ScreenGui
+    currentMainUI = MainFrame
     Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
-    local MainStroke = Instance.new("UIStroke", MainFrame)
-    MainStroke.Color = Color3.fromRGB(90, 60, 200)
-    MainStroke.Thickness = 1
 
-    local TopBar = Instance.new("Frame", MainFrame)
+    local MainStroke = Instance.new("UIStroke")
+    MainStroke.Color = Color3.fromRGB(115, 75, 235)
+    MainStroke.Thickness = 1
+    MainStroke.Parent = MainFrame
+
+    local TopBar = Instance.new("Frame")
+    TopBar.Name = "TopBar"
     TopBar.Size = UDim2.new(1, 0, 0, 40)
-    TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+    TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 31)
     TopBar.BorderSizePixel = 0
+    TopBar.Parent = MainFrame
     Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 8)
 
-    local Title = Instance.new("TextLabel", TopBar)
-    Title.Size = UDim2.new(1, -100, 1, 0)
-    Title.Position = UDim2.new(0, 15, 0, 0)
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -24, 1, 0)
+    Title.Position = UDim2.new(0, 14, 0, 0)
     Title.BackgroundTransparency = 1
     Title.Text = "MM2 Auto Farm | Jazzhub"
     Title.TextColor3 = Color3.fromRGB(255, 255, 255)
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Font = Enum.Font.GothamBold
     Title.TextSize = 14
+    Title.Parent = TopBar
 
-    local Sidebar = Instance.new("Frame", MainFrame)
-    Sidebar.Size = UDim2.new(0, 120, 1, -40)
+    -- Two-lane sidebar so tabs sit side-by-side in lanes instead of stacking in one narrow column
+    local Sidebar = Instance.new("Frame")
+    Sidebar.Name = "Sidebar"
+    Sidebar.Size = UDim2.new(0, 160, 1, -40)
     Sidebar.Position = UDim2.new(0, 0, 0, 40)
-    Sidebar.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+    Sidebar.BackgroundColor3 = Color3.fromRGB(25, 25, 31)
     Sidebar.BorderSizePixel = 0
-    
-    local SidebarLayout = Instance.new("UIListLayout", Sidebar)
-    SidebarLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    SidebarLayout.Padding = UDim.new(0, 5)
-    local SidebarPadding = Instance.new("UIPadding", Sidebar)
-    SidebarPadding.PaddingTop = UDim.new(0, 10)
-    SidebarPadding.PaddingLeft = UDim.new(0, 5)
-    SidebarPadding.PaddingRight = UDim.new(0, 5)
+    Sidebar.Parent = MainFrame
 
-    local Content = Instance.new("Frame", MainFrame)
-    Content.Size = UDim2.new(1, -120, 1, -40)
-    Content.Position = UDim2.new(0, 120, 0, 40)
+    local SidebarPadding = Instance.new("UIPadding")
+    SidebarPadding.PaddingTop = UDim.new(0, 8)
+    SidebarPadding.PaddingLeft = UDim.new(0, 8)
+    SidebarPadding.PaddingRight = UDim.new(0, 8)
+    SidebarPadding.PaddingBottom = UDim.new(0, 8)
+    SidebarPadding.Parent = Sidebar
+
+    local SidebarGrid = Instance.new("UIGridLayout")
+    SidebarGrid.CellSize = UDim2.new(0.5, -4, 0, 38)
+    SidebarGrid.CellPadding = UDim2.new(0, 8, 0, 8)
+    SidebarGrid.SortOrder = Enum.SortOrder.LayoutOrder
+    SidebarGrid.Parent = Sidebar
+
+    local Content = Instance.new("Frame")
+    Content.Name = "Content"
+    Content.Size = UDim2.new(1, -160, 1, -40)
+    Content.Position = UDim2.new(0, 160, 0, 40)
     Content.BackgroundTransparency = 1
-    local ContentLayout = Instance.new("UIListLayout", Content)
-    ContentLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    ContentLayout.Padding = UDim.new(0, 10)
-    local ContentPadding = Instance.new("UIPadding", Content)
+    Content.Parent = MainFrame
+
+    local ContentPadding = Instance.new("UIPadding")
     ContentPadding.PaddingTop = UDim.new(0, 10)
     ContentPadding.PaddingLeft = UDim.new(0, 10)
+    ContentPadding.PaddingRight = UDim.new(0, 10)
+    ContentPadding.PaddingBottom = UDim.new(0, 10)
+    ContentPadding.Parent = Content
 
-    local Tabs, ActiveTab = {}, nil
+    local Tabs, TabButtons, ActiveTab = {}, {}, nil
     local tabCount = 0
-    
-    local function SwitchTab(tabName, tabButton)
+
+    local function SwitchTab(tabName)
+        ActiveTab = tabName
         for name, frame in pairs(Tabs) do
-            frame.Visible = (name == tabName)
-            if name == tabName then
-                tabButton.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-                tabButton.TextColor3 = Color3.fromRGB(90, 60, 200)
-            else
-                tabButton.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-                tabButton.TextColor3 = Color3.fromRGB(180, 180, 180)
+            local isSelected = (name == tabName)
+            frame.Visible = isSelected
+
+            local btn = TabButtons[name]
+            if btn then
+                btn.BackgroundColor3 = isSelected and Color3.fromRGB(115, 75, 235) or Color3.fromRGB(34, 34, 42)
+                btn.TextColor3 = isSelected and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(190, 190, 205)
             end
         end
     end
 
     local function CreateTab(name)
-        tabCount = tabCount + 1
-        local Frame = Instance.new("ScrollingFrame", Content)
-        Frame.Size = UDim2.new(1, -10, 1, 0)
+        tabCount += 1
+
+        local Frame = Instance.new("ScrollingFrame")
+        Frame.Name = "TabContent_" .. name
+        Frame.Size = UDim2.new(1, 0, 1, 0)
         Frame.BackgroundTransparency = 1
         Frame.BorderSizePixel = 0
         Frame.ScrollBarThickness = 4
-        Frame.ScrollBarImageColor3 = Color3.fromRGB(90, 60, 200)
+        Frame.ScrollBarImageColor3 = Color3.fromRGB(115, 75, 235)
         Frame.CanvasSize = UDim2.new(0, 0, 0, 0)
+        Frame.AutomaticCanvasSize = Enum.AutomaticSize.Y
         Frame.Visible = false
-        Frame.LayoutOrder = tabCount
-        
-        local Layout = Instance.new("UIListLayout", Frame)
+        Frame.Parent = Content
+
+        local Layout = Instance.new("UIListLayout")
         Layout.SortOrder = Enum.SortOrder.LayoutOrder
         Layout.Padding = UDim.new(0, 10)
-        Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-            Frame.CanvasSize = UDim2.new(0, 0, 0, Layout.AbsoluteContentSize.Y)
-        end)
+        Layout.Parent = Frame
+
         Tabs[name] = Frame
-        
-        local Btn = Instance.new("TextButton", Sidebar)
-        Btn.Size = UDim2.new(1, 0, 0, 40)
-        Btn.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-        Btn.Text = name
-        Btn.TextColor3 = Color3.fromRGB(180, 180, 180)
-        Btn.Font = Enum.Font.GothamMedium
-        Btn.TextSize = 13
-        Btn.BorderSizePixel = 0
+
+        local Btn = Instance.new("TextButton")
+        Btn.Name = "TabBtn_" .. name
         Btn.LayoutOrder = tabCount
-        Btn.MouseButton1Click:Connect(function() SwitchTab(name, Btn) end)
+        Btn.Size = UDim2.fromScale(1, 1)
+        Btn.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+        Btn.Text = name
+        Btn.TextColor3 = Color3.fromRGB(190, 190, 205)
+        Btn.Font = Enum.Font.GothamBold
+        Btn.TextSize = 12
+        Btn.TextWrapped = true
+        Btn.BorderSizePixel = 0
+        Btn.Parent = Sidebar
+        Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 6)
+
+        Btn.MouseButton1Click:Connect(function()
+            SwitchTab(name)
+        end)
+
+        TabButtons[name] = Btn
 
         if not ActiveTab then
-            ActiveTab = name
-            Frame.Visible = true
-            Btn.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-            Btn.TextColor3 = Color3.fromRGB(90, 60, 200)
+            SwitchTab(name)
         end
+
         return Frame
     end
 
@@ -527,103 +678,148 @@ loadMainUI = function()
     local GameTab = CreateTab("Game")
     local CreditsTab = CreateTab("Credits")
 
-    -- Farm Tab Features
-    CustomUI:CreateToggle(FarmTab, "Coin Auto Farm", false, function(val) if val then startFarming() else stopFarming() end end)
-    CustomUI:CreateSlider(FarmTab, "Tween Speed", 15, 50, 25, function(val) tweenSpeed = val end)
+    -- Auto Farm Tab
+    CustomUI:CreateToggle(FarmTab, "Coin Auto Farm", false, function(val)
+        if val then startFarming() else stopFarming() end
+    end)
+    CustomUI:CreateSlider(FarmTab, "Tween Speed", 15, 50, tweenSpeed, function(val)
+        tweenSpeed = val
+    end)
 
-    -- Combat Tab Features
-    CustomUI:CreateToggle(CombatTab, "Auto-Shoot Murderer", false, function(val) autoShootEnabled = val if val then startAutoShoot() else stopAutoShoot() end end)
-    CustomUI:CreateToggle(CombatTab, "Auto-Get Gun", false, function(val) autoGetGunEnabled = val if val then startAutoGetGun() else stopAutoGetGun() end end)
-    CustomUI:CreateButton(CombatTab, "Teleport All Players", function() teleportAllPlayers() CustomUI:Notify("Teleport", "Players moved!", 3) end)
+    -- Combat Tab
+    CustomUI:CreateToggle(CombatTab, "Auto-Shoot Murderer", false, function(val)
+        autoShootEnabled = val
+        if val then startAutoShoot() else stopAutoShoot() end
+    end)
+    CustomUI:CreateToggle(CombatTab, "Auto-Get Gun", false, function(val)
+        autoGetGunEnabled = val
+        if val then startAutoGetGun() else stopAutoGetGun() end
+    end)
+    CustomUI:CreateButton(CombatTab, "Teleport All Players", function()
+        teleportAllPlayers()
+        CustomUI:Notify("Teleport", "Players moved!", 3)
+    end)
 
-    -- Game Tab Features
-    CustomUI:CreateButton(GameTab, "Copy Game Link", function() copyToClipboard(CONFIG.GameLink) CustomUI:Notify("Copied", CONFIG.GameLink, 3) end)
-    CustomUI:CreateButton(GameTab, "Rejoin Game", function() pcall(function() game:GetService("TeleportService"):Teleport(CONFIG.GameID, player) end) end)
+    -- Game Tab
+    CustomUI:CreateButton(GameTab, "Copy Game Link", function()
+        local ok = copyToClipboard(CONFIG.GameLink)
+        CustomUI:Notify(ok and "Copied" or "Clipboard Unavailable", CONFIG.GameLink, 3)
+    end)
+    CustomUI:CreateButton(GameTab, "Rejoin Game", function()
+        pcall(function()
+            TeleportService:Teleport(CONFIG.GameID, player)
+        end)
+    end)
 
-    -- Credits Tab Features
-    local CreditsLabel = Instance.new("TextLabel", CreditsTab)
-    CreditsLabel.Size = UDim2.new(1, -20, 0, 60)
-    CreditsLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    -- Credits Tab
+    local CreditsLabel = Instance.new("TextLabel")
+    CreditsLabel.Size = UDim2.new(1, 0, 0, 60)
+    CreditsLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
     CreditsLabel.Text = "Made by Jazzhub\nCustom UI Edition"
     CreditsLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
     CreditsLabel.Font = Enum.Font.GothamBold
     CreditsLabel.TextSize = 14
+    CreditsLabel.BorderSizePixel = 0
+    CreditsLabel.Parent = CreditsTab
     Instance.new("UICorner", CreditsLabel).CornerRadius = UDim.new(0, 6)
-    
-    CustomUI:CreateButton(CreditsTab, "Lock Script (Clear Key)", function() 
+
+    CustomUI:CreateButton(CreditsTab, "Lock Script (Clear Key)", function()
         isUnlocked = false
-        CustomUI:Notify("Locked", "Main script disabled. Enter key again.", 4) 
-        loadKeyUI() 
+        disableAllFeatures()
+        CustomUI:Notify("Locked", "Main script disabled. Enter key again.", 4)
+        loadKeyUI()
     end)
 end
 
--- 🔐 THIS IS THE KEY SYSTEM. IT ALWAYS LOADS FIRST.
 loadKeyUI = function()
-    if currentMainUI then currentMainUI:Destroy() currentMainUI = nil end
-    if currentKeyUI then currentKeyUI:Destroy() end
-    
-    local KeyFrame = Instance.new("Frame", ScreenGui)
-    currentKeyUI = KeyFrame
-    KeyFrame.Size = UDim2.new(0, 350, 0, 220)
-    KeyFrame.Position = UDim2.new(0.5, -175, 0.5, -110)
+    if currentMainUI then
+        currentMainUI:Destroy()
+        currentMainUI = nil
+    end
+    if currentKeyUI then
+        currentKeyUI:Destroy()
+        currentKeyUI = nil
+    end
+
+    local KeyFrame = Instance.new("Frame")
+    KeyFrame.Name = "KeyFrame"
+    KeyFrame.Size = UDim2.new(0, 350, 0, 236)
+    KeyFrame.Position = UDim2.new(0.5, -175, 0.5, -118)
     KeyFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
     KeyFrame.BorderSizePixel = 0
     KeyFrame.Active = true
     KeyFrame.Draggable = true
+    KeyFrame.Parent = ScreenGui
+    currentKeyUI = KeyFrame
     Instance.new("UICorner", KeyFrame).CornerRadius = UDim.new(0, 8)
-    local KeyStroke = Instance.new("UIStroke", KeyFrame)
-    KeyStroke.Color = Color3.fromRGB(90, 60, 200)
 
-    local KeyTitle = Instance.new("TextLabel", KeyFrame)
-    KeyTitle.Size = UDim2.new(1, 0, 0, 40)
-    KeyTitle.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
+    local KeyStroke = Instance.new("UIStroke")
+    KeyStroke.Color = Color3.fromRGB(115, 75, 235)
+    KeyStroke.Thickness = 1
+    KeyStroke.Parent = KeyFrame
+
+    local KeyPadding = Instance.new("UIPadding")
+    KeyPadding.PaddingTop = UDim.new(0, 12)
+    KeyPadding.PaddingLeft = UDim.new(0, 16)
+    KeyPadding.PaddingRight = UDim.new(0, 16)
+    KeyPadding.PaddingBottom = UDim.new(0, 12)
+    KeyPadding.Parent = KeyFrame
+
+    local KeyLayout = Instance.new("UIListLayout")
+    KeyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    KeyLayout.Padding = UDim.new(0, 10)
+    KeyLayout.Parent = KeyFrame
+
+    local KeyTitle = Instance.new("TextLabel")
+    KeyTitle.LayoutOrder = 1
+    KeyTitle.Size = UDim2.new(1, 0, 0, 32)
+    KeyTitle.BackgroundColor3 = Color3.fromRGB(25, 25, 31)
     KeyTitle.Text = "Key System | Jazzhub"
     KeyTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
     KeyTitle.Font = Enum.Font.GothamBold
     KeyTitle.TextSize = 14
-    Instance.new("UICorner", KeyTitle).CornerRadius = UDim.new(0, 8)
+    KeyTitle.BorderSizePixel = 0
+    KeyTitle.Parent = KeyFrame
+    Instance.new("UICorner", KeyTitle).CornerRadius = UDim.new(0, 6)
 
-    -- Step 1 Button
-    CustomUI:CreateButton(KeyFrame, "Step 1: Copy Key Link", function()
-        copyToClipboard(CONFIG.KeyLink, "Key Link")
-        CustomUI:Notify("Copied", "Get your key from the link.", 3)
+    local Step1Btn = CustomUI:CreateButton(KeyFrame, "Step 1: Copy Key Link", function()
+        local ok = copyToClipboard(CONFIG.KeyLink)
+        CustomUI:Notify(ok and "Copied" or "Clipboard Unavailable", "Get your key from the link.", 3)
     end)
+    Step1Btn.LayoutOrder = 2
 
-    -- Step 2 TextBox
-    local KeyInput = Instance.new("TextBox", KeyFrame)
-    KeyInput.Size = UDim2.new(1, -40, 0, 40)
-    KeyInput.Position = UDim2.new(0, 20, 0, 95)
-    KeyInput.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
+    local KeyInput = Instance.new("TextBox")
+    KeyInput.LayoutOrder = 3
+    KeyInput.Size = UDim2.new(1, 0, 0, 38)
+    KeyInput.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
     KeyInput.PlaceholderText = "Step 2: Paste your key here..."
     KeyInput.Text = ""
     KeyInput.TextColor3 = Color3.fromRGB(255, 255, 255)
-    KeyInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+    KeyInput.PlaceholderColor3 = Color3.fromRGB(150, 150, 165)
+    KeyInput.ClearTextOnFocus = false
     KeyInput.Font = Enum.Font.Gotham
     KeyInput.TextSize = 13
     KeyInput.BorderSizePixel = 0
+    KeyInput.Parent = KeyFrame
     Instance.new("UICorner", KeyInput).CornerRadius = UDim.new(0, 6)
 
-    -- Step 3 Unlock Button
-    CustomUI:CreateButton(KeyFrame, "Step 3: Unlock Main Script", function()
+    local Step3Btn = CustomUI:CreateButton(KeyFrame, "Step 3: Unlock Main Script", function()
         local enteredKey = KeyInput.Text
         if isValidKey(enteredKey) then
             isUnlocked = true
-            if CONFIG.AutoCopyKey then copyToClipboard(enteredKey, "Key") end
-            
-            KeyFrame:Destroy()
-            currentKeyUI = nil
-            task.wait(0.1)
-            
+            if CONFIG.AutoCopyKey then
+                copyToClipboard(enteredKey)
+            end
             loadMainUI()
             CustomUI:Notify("Access Granted", "Welcome to MM2 Auto Farm!", 4)
         else
             CustomUI:Notify("Invalid Key", "The key you entered is incorrect.", 4)
         end
     end)
+    Step3Btn.LayoutOrder = 4
 end
 
 -- ============================================================
--- 6. STARTUP EXECUTION
+-- 6. STARTUP
 -- ============================================================
--- We ALWAYS call loadKeyUI() first. No exceptions.
 loadKeyUI()
