@@ -1,0 +1,476 @@
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local VirtualUser = game:GetService("VirtualUser")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local farming = false
+local tweenSpeed = 25
+local farmToken = 0
+local currentTween = nil
+
+-- ============================================================
+-- CONFIG
+-- ============================================================
+local CONFIG = {
+    Key       = "JAZZHUB-2024",
+    KeyFile   = "JazzhubKey.txt",
+    SaveKey   = true,
+    ShowKey   = true,
+
+    -- Game link
+    GameName  = "Murder Mystery 2",
+    GameID    = 142823291,
+    GameLink  = "https://www.roblox.com/games/142823291/Murder-Mystery-2",
+    CheckGame = true,   -- warn if not in the right game
+}
+
+-- ============================================================
+-- HELPERS
+-- ============================================================
+local function copyToClipboard(text)
+    if typeof(setclipboard) == "function" then
+        pcall(function() setclipboard(text) end)
+        return true
+    end
+    return false
+end
+
+local function notify(title, content, duration)
+    Rayfield:Notify({
+        Title = title,
+        Content = content,
+        Duration = duration or 4,
+        Image = 4483362458,
+    })
+end
+
+local function inCorrectGame()
+    return tostring(game.PlaceId) == tostring(CONFIG.GameID)
+end
+
+-- ============================================================
+-- ANTI-AFK
+-- ============================================================
+player.Idled:Connect(function()
+    VirtualUser:CaptureController()
+    VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- ============================================================
+-- KEY HELPERS
+-- ============================================================
+local function hasFileAPI()
+    return typeof(isfile) == "function"
+       and typeof(readfile) == "function"
+       and typeof(writefile) == "function"
+end
+
+local function loadSavedKey()
+    if not (CONFIG.SaveKey and hasFileAPI()) then return nil end
+    local ok, data = pcall(function()
+        if isfile(CONFIG.KeyFile) then
+            return readfile(CONFIG.KeyFile)
+        end
+    end)
+    if ok then return data end
+    return nil
+end
+
+local function saveKey(key)
+    if not (CONFIG.SaveKey and hasFileAPI()) then return end
+    pcall(function() writefile(CONFIG.KeyFile, key) end)
+end
+
+local function clearSavedKey()
+    if not hasFileAPI() then return end
+    pcall(function()
+        if isfile(CONFIG.KeyFile) then
+            delfile(CONFIG.KeyFile)
+        end
+    end)
+end
+
+-- ============================================================
+-- MAIN UI
+-- ============================================================
+local function loadMainUI()
+
+    -- Game warning
+    if CONFIG.CheckGame and not inCorrectGame() then
+        task.delay(1, function()
+            notify(
+                "Wrong Game!",
+                "This script is for " .. CONFIG.GameName ..
+                ". Join using the Credits tab → Copy Game Link.",
+                6
+            )
+        end)
+    end
+
+    -- ---------------- ROLE DETECTION ----------------
+    local function hasTool(container, namePart)
+        if not container then return false end
+        for _, v in ipairs(container:GetChildren()) do
+            if v:IsA("Tool") and v.Name:lower():find(namePart) then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function getRole(p)
+        local char = p.Character
+        local bp = p:FindFirstChildOfClass("Backpack")
+        if hasTool(char, "knife") or hasTool(bp, "knife") then
+            return "Murderer"
+        end
+        if hasTool(char, "gun") or hasTool(bp, "gun")
+            or hasTool(char, "sheriff") or hasTool(bp, "sheriff") then
+            return "Sheriff"
+        end
+        return "Innocent"
+    end
+
+    local function getMurderer()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= player and getRole(p) == "Murderer" then
+                return p
+            end
+        end
+        return nil
+    end
+
+    -- ---------------- GUN HANDLING ----------------
+    local function getGun()
+        local bp = player:FindFirstChildOfClass("Backpack")
+        local char = player.Character
+        return (bp and bp:FindFirstChild("Gun")) or (char and char:FindFirstChild("Gun"))
+    end
+
+    local function equipGun()
+        local gun = getGun()
+        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+        if gun and hum then
+            hum:EquipTool(gun)
+            return true
+        end
+        return false
+    end
+
+    -- ---------------- AUTO-SHOOT ----------------
+    local autoShootEnabled = false
+    local shootConnection = nil
+
+    local function startAutoShoot()
+        if shootConnection then return end
+        shootConnection = RunService.Heartbeat:Connect(function()
+            if not autoShootEnabled then return end
+            local murderer = getMurderer()
+            if not murderer or not murderer.Character then return end
+            local mRoot = murderer.Character:FindFirstChild("HumanoidRootPart")
+            if not mRoot then return end
+            if equipGun() then
+                local gun = getGun()
+                if gun and gun:FindFirstChild("Shoot") then
+                    pcall(function()
+                        gun.Shoot:FireServer(mRoot.Position)
+                    end)
+                end
+            end
+        end)
+    end
+
+    local function stopAutoShoot()
+        autoShootEnabled = false
+        if shootConnection then
+            shootConnection:Disconnect()
+            shootConnection = nil
+        end
+    end
+
+    -- ---------------- AUTO-GET GUN ----------------
+    local autoGetGunEnabled = false
+    local getGunConnection = nil
+
+    local function startAutoGetGun()
+        if getGunConnection then return end
+        getGunConnection = RunService.Heartbeat:Connect(function()
+            if not autoGetGunEnabled then return end
+            if getGun() then equipGun() end
+        end)
+    end
+
+    local function stopAutoGetGun()
+        autoGetGunEnabled = false
+        if getGunConnection then
+            getGunConnection:Disconnect()
+            getGunConnection = nil
+        end
+    end
+
+    -- ---------------- TELEPORT ALL ----------------
+    local function teleportAllPlayers()
+        local myChar = player.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if not myRoot then return end
+        local targetPos = myRoot.Position
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p == player then continue end
+            local char = p.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if root then
+                pcall(function()
+                    root.CFrame = CFrame.new(targetPos + Vector3.new(0, 1, 0))
+                end)
+            end
+        end
+    end
+
+    -- ---------------- COIN FARM ----------------
+    local function getNearestCoin(hrp)
+        local closest, shortest = nil, math.huge
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and (obj.Name == "Coin_Server" or obj.Name == "Coin") then
+                local dist = (obj.Position - hrp.Position).Magnitude
+                if dist < shortest then
+                    shortest = dist
+                    closest = obj
+                end
+            end
+        end
+        return closest
+    end
+
+    local function stopFarming()
+        farming = false
+        farmToken += 1
+        if currentTween then
+            pcall(function() currentTween:Cancel() end)
+            currentTween = nil
+        end
+    end
+
+    local function startFarming()
+        if farming then return end
+        farming = true
+        farmToken += 1
+        local myToken = farmToken
+
+        task.spawn(function()
+            while farming and farmToken == myToken do
+                local char = player.Character
+                local hrp  = char and char:FindFirstChild("HumanoidRootPart")
+                local hum  = char and char:FindFirstChildOfClass("Humanoid")
+
+                if hrp and hum and hum.Health > 0 then
+                    pcall(function()
+                        local coin = getNearestCoin(hrp)
+                        if not coin or not coin.Parent then return end
+
+                        local dist = (coin.Position - hrp.Position).Magnitude
+                        if dist <= 3 then return end
+
+                        local duration = math.clamp(dist / math.max(tweenSpeed, 1), 0.1, 2)
+                        local tween = TweenService:Create(
+                            hrp,
+                            TweenInfo.new(duration, Enum.EasingStyle.Linear),
+                            { CFrame = coin.CFrame + Vector3.new(0, 1.5, 0) }
+                        )
+                        currentTween = tween
+                        tween:Play()
+
+                        while tween.PlaybackState == Enum.PlaybackState.Playing
+                            and farming
+                            and farmToken == myToken
+                            and hrp.Parent
+                            and player.Character == char do
+                            task.wait()
+                        end
+
+                        if tween.PlaybackState == Enum.PlaybackState.Playing then
+                            pcall(function() tween:Cancel() end)
+                        end
+                        if currentTween == tween then currentTween = nil end
+                    end)
+                end
+                task.wait(0.1)
+            end
+        end)
+    end
+
+    -- ---------------- UI ----------------
+    local Window = Rayfield:CreateWindow({
+        Name = "MM2 Auto Farm + Combat | Made by Jazzhub",
+        LoadingTitle = "MM2 Script",
+        LoadingSubtitle = "Made by Jazzhub",
+        ConfigurationSaving = {
+            Enabled = false,
+            FolderName = "MM2AutoFarm",
+            FileName = "Config",
+        },
+    })
+
+    local MainTab    = Window:CreateTab("Auto Farm", 4483362458)
+    local CombatTab  = Window:CreateTab("Combat", 4483362458)
+    local GameTab    = Window:CreateTab("Game", 4483362458)
+    local CreditsTab = Window:CreateTab("Credits", 4483362458)
+
+    -- ---- Farm Tab ----
+    MainTab:CreateToggle({
+        Name = "Coin Auto Farm",
+        CurrentValue = false,
+        Flag = "CoinFarmToggle",
+        Callback = function(Value)
+            if Value then startFarming() else stopFarming() end
+        end,
+    })
+
+    MainTab:CreateSlider({
+        Name = "Tween Speed",
+        Range = {15, 50},
+        Increment = 1,
+        Suffix = " studs/s",
+        CurrentValue = 25,
+        Flag = "TweenSpeedSlider",
+        Callback = function(Value) tweenSpeed = Value end,
+    })
+
+    -- ---- Combat Tab ----
+    CombatTab:CreateToggle({
+        Name = "Auto-Shoot Murderer (Sheriff/Hero)",
+        CurrentValue = false,
+        Flag = "AutoShootToggle",
+        Callback = function(Value)
+            autoShootEnabled = Value
+            if Value then startAutoShoot() else stopAutoShoot() end
+        end,
+    })
+
+    CombatTab:CreateToggle({
+        Name = "Auto-Get Gun",
+        CurrentValue = false,
+        Flag = "AutoGetGunToggle",
+        Callback = function(Value)
+            autoGetGunEnabled = Value
+            if Value then startAutoGetGun() else stopAutoGetGun() end
+        end,
+    })
+
+    CombatTab:CreateButton({
+        Name = "Teleport All Players (Murderer)",
+        Callback = function() teleportAllPlayers() end,
+    })
+
+    -- ---- Game Tab ----
+    GameTab:CreateSection(CONFIG.GameName)
+    GameTab:CreateParagraph({
+        Title = CONFIG.GameName .. " (ID: " .. CONFIG.GameID .. ")",
+        Content = CONFIG.GameLink,
+    })
+    GameTab:CreateButton({
+        Name = "Copy Game Link",
+        Callback = function()
+            if copyToClipboard(CONFIG.GameLink) then
+                notify("Link Copied", "Paste it in your browser to join " .. CONFIG.GameName, 4)
+            else
+                notify("Copy Failed", "Your executor doesn't support setclipboard.", 4)
+            end
+        end,
+    })
+    GameTab:CreateButton({
+        Name = "Rejoin " .. CONFIG.GameName,
+        Callback = function()
+            pcall(function()
+                game:GetService("TeleportService"):Teleport(CONFIG.GameID, player)
+            end)
+        end,
+    })
+
+    -- ---- Credits Tab ----
+    CreditsTab:CreateSection("Credits")
+    CreditsTab:CreateParagraph({
+        Title = "Made by Jazzhub",
+        Content = "MM2 Auto Farm + Combat\nUI powered by Rayfield\nScript by Jazzhub\nGame: " .. CONFIG.GameName,
+    })
+    CreditsTab:CreateButton({
+        Name = "Copy Game Link",
+        Callback = function()
+            if copyToClipboard(CONFIG.GameLink) then
+                notify("Link Copied", CONFIG.GameLink, 4)
+            else
+                notify("Copy Failed", "setclipboard unavailable.", 4)
+            end
+        end,
+    })
+    CreditsTab:CreateButton({
+        Name = "Clear Saved Key",
+        Callback = function()
+            clearSavedKey()
+            notify("Key Cleared", "Saved key removed. Rejoin to re-enter.", 4)
+        end,
+    })
+end
+
+-- ============================================================
+-- KEY GATE
+-- ============================================================
+local saved = loadSavedKey()
+if saved == CONFIG.Key then
+    loadMainUI()
+else
+    local KeyWindow = Rayfield:CreateWindow({
+        Name = "Key System | Made by Jazzhub",
+        LoadingTitle = "MM2 Script",
+        LoadingSubtitle = "Made by Jazzhub",
+        ConfigurationSaving = { Enabled = false },
+    })
+
+    local KeyTab = KeyWindow:CreateTab("Enter Key", 4483362458)
+    KeyTab:CreateSection("Key Required")
+
+    if CONFIG.ShowKey then
+        KeyTab:CreateParagraph({ Title = "Your Key", Content = CONFIG.Key })
+    end
+
+    KeyTab:CreateParagraph({
+        Title = "Game",
+        Content = CONFIG.GameName .. "\n" .. CONFIG.GameLink,
+    })
+
+    KeyTab:CreateButton({
+        Name = "Copy Game Link",
+        Callback = function()
+            if copyToClipboard(CONFIG.GameLink) then
+                notify("Link Copied", CONFIG.GameLink, 4)
+            else
+                notify("Copy Failed", "setclipboard unavailable.", 4)
+            end
+        end,
+    })
+
+    local enteredKey = ""
+
+    KeyTab:CreateInput({
+        Name = "Key",
+        PlaceholderText = "Paste your key here...",
+        RemoveTextAfterFocusLost = false,
+        Callback = function(Text) enteredKey = Text end,
+    })
+
+    KeyTab:CreateButton({
+        Name = "Unlock",
+        Callback = function()
+            if enteredKey == CONFIG.Key then
+                saveKey(enteredKey)
+                KeyWindow:Destroy()
+                loadMainUI()
+                notify("Access Granted", "Welcome to MM2 Auto Farm by Jazzhub.", 4)
+            else
+                notify("Invalid Key", "That key is incorrect. Try again.", 3)
+            end
+        end,
+    })
+end
