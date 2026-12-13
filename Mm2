@@ -14,12 +14,17 @@ local tweenSpeed = 25
 local farmToken = 0
 local currentTween = nil
 
+-- Track UIs
+local currentMainUI = nil
+local currentKeyUI = nil
+
 local CONFIG = {
     KeyLink = "https://lootdest.org/s?jr9kjF4t",
     ValidKeys = { "Jazzhubkeynumber1" },
     AutoCopyKey = true,
-    KeyFile = "JazzhubKey.txt",
+    ForceKeyScreen = true, -- ALWAYS ask for the key when script is executed
     SaveKey = true,
+    KeyFile = "JazzhubKey.txt",
     GameName  = "Murder Mystery 2",
     GameID    = 142823291,
     GameLink  = "https://www.roblox.com/games/142823291/Murder-Mystery-2",
@@ -79,7 +84,7 @@ local function clearSavedKey()
 end
 
 -- ============================================================
--- 3. GAME LOGIC (Farming, Shooting, Teleporting)
+-- 3. ALL GAME LOGIC (Farming, Shooting, Teleporting)
 -- ============================================================
 local function hasTool(container, namePart)
     if not container then return false end
@@ -244,10 +249,9 @@ NotifFrame.Size = UDim2.new(0, 300, 0, 400)
 NotifFrame.Position = UDim2.new(1, -320, 0, 20)
 NotifFrame.BackgroundTransparency = 1
 NotifFrame.Parent = ScreenGui
-local NotifLayout = Instance.new("UIListLayout")
+local NotifLayout = Instance.new("UIListLayout", NotifFrame)
 NotifLayout.SortOrder = Enum.SortOrder.LayoutOrder
 NotifLayout.Padding = UDim.new(0, 10)
-NotifLayout.Parent = NotifFrame
 
 function CustomUI:Notify(title, text, duration)
     local Notif = Instance.new("Frame")
@@ -419,10 +423,14 @@ function CustomUI:CreateButton(parent, text, callback)
 end
 
 -- ============================================================
--- 5. MAIN UI CREATION (Only runs if key is valid)
+-- 5. THE MAIN SCRIPT (Created ONLY when key is correct)
 -- ============================================================
 local function loadMainUI()
+    if currentKeyUI then currentKeyUI:Destroy() currentKeyUI = nil end
+    if currentMainUI then currentMainUI:Destroy() end
+
     local MainFrame = Instance.new("Frame", ScreenGui)
+    currentMainUI = MainFrame
     MainFrame.Size = UDim2.new(0, 450, 0, 300)
     MainFrame.Position = UDim2.new(0.5, -225, 0.5, -150)
     MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
@@ -455,6 +463,14 @@ local function loadMainUI()
     Sidebar.Position = UDim2.new(0, 0, 0, 40)
     Sidebar.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
     Sidebar.BorderSizePixel = 0
+    
+    local SidebarLayout = Instance.new("UIListLayout", Sidebar)
+    SidebarLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    SidebarLayout.Padding = UDim.new(0, 5)
+    local SidebarPadding = Instance.new("UIPadding", Sidebar)
+    SidebarPadding.PaddingTop = UDim.new(0, 10)
+    SidebarPadding.PaddingLeft = UDim.new(0, 5)
+    SidebarPadding.PaddingRight = UDim.new(0, 5)
 
     local Content = Instance.new("Frame", MainFrame)
     Content.Size = UDim2.new(1, -120, 1, -40)
@@ -517,23 +533,24 @@ local function loadMainUI()
         return Frame
     end
 
+    -- CREATE ALL MAIN TABS
     local FarmTab, CombatTab = CreateTab("Auto Farm"), CreateTab("Combat")
     local GameTab, CreditsTab = CreateTab("Game"), CreateTab("Credits")
 
-    -- Farm Tab
+    -- Farm Tab Features
     CustomUI:CreateToggle(FarmTab, "Coin Auto Farm", false, function(val) if val then startFarming() else stopFarming() end end)
     CustomUI:CreateSlider(FarmTab, "Tween Speed", 15, 50, 25, function(val) tweenSpeed = val end)
 
-    -- Combat Tab
+    -- Combat Tab Features
     CustomUI:CreateToggle(CombatTab, "Auto-Shoot Murderer", false, function(val) autoShootEnabled = val if val then startAutoShoot() else stopAutoShoot() end end)
     CustomUI:CreateToggle(CombatTab, "Auto-Get Gun", false, function(val) autoGetGunEnabled = val if val then startAutoGetGun() else stopAutoGetGun() end end)
     CustomUI:CreateButton(CombatTab, "Teleport All Players", function() teleportAllPlayers() CustomUI:Notify("Teleport", "Players moved!", 3) end)
 
-    -- Game Tab
+    -- Game Tab Features
     CustomUI:CreateButton(GameTab, "Copy Game Link", function() copyToClipboard(CONFIG.GameLink) CustomUI:Notify("Copied", CONFIG.GameLink, 3) end)
     CustomUI:CreateButton(GameTab, "Rejoin Game", function() pcall(function() game:GetService("TeleportService"):Teleport(CONFIG.GameID, player) end) end)
 
-    -- Credits Tab
+    -- Credits Tab Features
     local CreditsLabel = Instance.new("TextLabel", CreditsTab)
     CreditsLabel.Size = UDim2.new(1, -20, 0, 60)
     CreditsLabel.BackgroundColor3 = Color3.fromRGB(30, 30, 35)
@@ -542,24 +559,23 @@ local function loadMainUI()
     CreditsLabel.Font = Enum.Font.GothamBold
     CreditsLabel.TextSize = 14
     Instance.new("UICorner", CreditsLabel).CornerRadius = UDim.new(0, 6)
-    CustomUI:CreateButton(CreditsTab, "Clear Saved Key", function() clearSavedKey() CustomUI:Notify("Cleared", "Rejoin to re-enter key.", 4) end)
+    
+    CustomUI:CreateButton(CreditsTab, "Clear Saved Key & Lock", function() 
+        clearSavedKey() 
+        CustomUI:Notify("Locked", "Key cleared. Please enter a new key.", 4) 
+        loadKeyUI() -- Re-opens the Key System
+    end)
 end
 
 -- ============================================================
--- 6. THE KEY GATE
+-- 6. THE KEY SYSTEM (This loads FIRST)
 -- ============================================================
--- This runs when the script executes. 
--- It will ONLY load the main script if the key is valid.
-
-local savedKey = loadSavedKey()
-
-if savedKey and isValidKey(savedKey) then
-    -- ✅ Key is valid: Load the main script instantly
-    loadMainUI()
-else
-    -- ❌ Key is missing or invalid: Show the Key Window
+local function loadKeyUI()
+    if currentMainUI then currentMainUI:Destroy() currentMainUI = nil end
+    if currentKeyUI then currentKeyUI:Destroy() end
     
     local KeyFrame = Instance.new("Frame", ScreenGui)
+    currentKeyUI = KeyFrame
     KeyFrame.Size = UDim2.new(0, 350, 0, 220)
     KeyFrame.Position = UDim2.new(0.5, -175, 0.5, -110)
     KeyFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
@@ -603,19 +619,31 @@ else
     CustomUI:CreateButton(KeyFrame, "Step 3: Unlock Main Script", function()
         local enteredKey = KeyInput.Text
         if isValidKey(enteredKey) then
-            -- If the key is correct, save it and destroy the Key Window
+            -- KEY CORRECT -> Destroy Key UI and Load Main UI!
             saveKey(enteredKey)
             if CONFIG.AutoCopyKey then copyToClipboard(enteredKey, "Key") end
             
             KeyFrame:Destroy()
+            currentKeyUI = nil
             task.wait(0.1)
             
-            -- NOW the main script is allowed to load!
             loadMainUI()
             CustomUI:Notify("Access Granted", "Welcome to MM2 Auto Farm!", 4)
         else
-            -- If wrong, show error and do NOT load the main UI
+            -- KEY WRONG -> Deny access
             CustomUI:Notify("Invalid Key", "The key you entered is incorrect.", 4)
         end
     end)
+end
+
+-- ============================================================
+-- 7. STARTUP EXECUTION
+-- ============================================================
+local savedKey = loadSavedKey()
+
+-- Because ForceKeyScreen is true, it will ALWAYS show the Key UI on execution
+if CONFIG.ForceKeyScreen == false and savedKey and isValidKey(savedKey) then
+    loadMainUI()
+else
+    loadKeyUI()
 end
